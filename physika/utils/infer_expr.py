@@ -406,6 +406,8 @@ def expr_chain_index(node: Any,
         return None, cur
 
     shape = get_tensor_shape(obj_t)
+    if shape is None and isinstance(obj_t, TList):
+        return T_REAL, cur
     if shape is None and isinstance(
             obj_t, tuple) and len(obj_t) == 2 and obj_t[0] == "tensor":
         shape = [d for d, _ in obj_t[1]]
@@ -1042,6 +1044,14 @@ def expr_call(node: Any,
 
     if func_name in ("sum"):
         return T_REAL, s
+    if func_name == "int":
+        return T_NAT, s
+    if func_name in ("max", "min"):
+        return (arg_types[0] if arg_types else T_REAL), s
+    if func_name in ("bytes", "sleep", "sleep_ms"):
+        return None, s
+    if func_name in ("Pin", "I2C"):
+        return TInstance(func_name), s
     if func_name == "grad":
         # TODO: We should add support to get the tangent space type (e.g. Tₓ)
         return (arg_types[1] if len(arg_types) >= 2 else None), s
@@ -1314,6 +1324,24 @@ def expr_cond(node, ctx):
     return result_t, s
 
 
+def expr_bitwise(node: Any,
+                 ctx: ExprContext) -> Tuple[Optional[Type], Substitution]:
+    """Infer result type of bitwise ``&`` / ``>>`` as ``ℕ``."""
+    s = ctx.s
+    _, s = infer_expr(node[1], ctx.env, s, ctx.func_env, ctx.class_env,
+                      ctx.add_error)
+    _, s = infer_expr(node[2], ctx.env, s, ctx.func_env, ctx.class_env,
+                      ctx.add_error)
+    return T_NAT, s
+
+
+def expr_kwarg(node: Any,
+               ctx: ExprContext) -> Tuple[Optional[Type], Substitution]:
+    """Infer type of a keyword argument ``name=expr``."""
+    return infer_expr(node[2], ctx.env, ctx.s, ctx.func_env, ctx.class_env,
+                      ctx.add_error)
+
+
 EXPR_DISPATCH: dict = {
     "num": expr_num,
     "var": expr_var,
@@ -1330,6 +1358,9 @@ EXPR_DISPATCH: dict = {
     "mod": expr_mod,
     "matmul": expr_matmul,
     "pow": expr_pow,
+    "bitand": expr_bitwise,
+    "rshift": expr_bitwise,
+    "kwarg": expr_kwarg,
     "neg": expr_neg,
     "call": expr_call,
     "for_expr": expr_for_expr,

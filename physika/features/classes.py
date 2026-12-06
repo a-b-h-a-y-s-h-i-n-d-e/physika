@@ -150,6 +150,14 @@ def build_class(constructor_params: Optional[list], body_items: list) -> dict:
               if item[0] == "field_decl"]
     methods = [item[1] for item in body_items if item[0] == "method_def"]
     if constructor_params is None:
+        init_method = next((m for m in methods if m["name"] == "__init__"),
+                           None)
+        if init_method is not None:
+            return {
+                "class_params": list(init_method.get("params", [])),
+                "fields": fields,
+                "methods": methods,
+            }
         # no parameters defined, fields becomes constructor params
         return {"class_params": fields, "fields": [], "methods": methods}
     return {
@@ -425,7 +433,8 @@ def generate_class(
                     if g is not None:
                         p -= lr * g
     """
-    from physika.utils.ast_utils import ast_to_torch_expr, collect_grad_targets
+    from physika.utils.ast_utils import (ast_to_torch_expr, collect_grad_targets,
+                                         emit_body_stmts)
     constructor_params = class_def["class_params"]
     fields = class_def.get("fields", [])
     methods = class_def["methods"]
@@ -433,6 +442,7 @@ def generate_class(
     all_params = list(constructor_params) + list(fields)
 
     forward = next((m for m in methods if m["name"] == "λ"), None)
+    init_method = next((m for m in methods if m["name"] == "__init__"), None)
 
     # class header
     class_lines = [f"class {name}(nn.Module):"]
@@ -506,8 +516,24 @@ def generate_class(
         else:
             class_lines.append(f"        self.{fname} = None")
 
+    # Emit explicit __init__ body statements if defined
+    if init_method is not None and init_method.get("statements"):
+        init_stmts = init_method["statements"]
+        init_param_names = [p[0] for p in init_method.get("params", [])]
+        stmt_init_lines: list[str] = []
+        emit_body_stmts(init_stmts, 2, stmt_init_lines, list(init_param_names),
+                        set(), ast_to_torch_expr, True)
+        class_lines.append("        this = self")
+        for line in stmt_init_lines:
+            line_sub = re.sub(r'\bthis\b', 'self', line)
+            line_sub = replace_class_params(line_sub, all_params)
+            class_lines.append(line_sub)
+
     # Methods
     for method in methods:
+        if method.get("name") == "__init__":
+            continue
+        method_params = list(method.get("params", []))
         method_params = list(method.get("params", []))
         local_names = {p[0] for p in method_params}
 
@@ -921,6 +947,21 @@ def make_parser_rules():
         #   p[5] - argument list
         p[0] = ("body_expr", ("method_call", p[1], p[3], p[5] or []))
 
+    def p_func_body_stmt_field_index_assign_nd(p):
+        """func_body_stmt : func_factor DOT ID LBRACKET multi_index_list RBRACKET EQUALS func_expr NEWLINE"""  # noqa: E501
+        # Indexed assignment to a class field inside a method body.
+        # Example:
+        #   this.angles[channel] = target
+        p[0] = ("for_index_assign_nd", ("field_access", p[1], p[3]), p[5], p[8])
+
+    def p_for_statement_method_call(p):
+        """for_statement : factor DOT ID LPAREN args RPAREN NEWLINE"""
+        # Method call used as a statement inside a top-level for loop.
+        # Example:
+        #   for i: ℕ(3):
+        #       arm.base(-40)
+        p[0] = ("body_expr", ("method_call", p[1], p[3], p[5] or []))
+
     return [
         p_statement_class_no_params,
         p_statement_class_with_params,
@@ -940,12 +981,14 @@ def make_parser_rules():
         p_func_body_stmt_method_call,
         p_func_body_stmt_field_assign,
         p_for_statement_field_assign,
+        p_for_statement_method_call,
         p_class_method_void,
         p_member_expr_base,
         p_member_expr_field,
         p_member_expr_method,
         p_func_loop_stmt_field_assign,
         p_func_loop_stmt_field_index_assign_nd,
+        p_func_body_stmt_field_index_assign_nd,
         p_func_loop_stmt_method_call,
     ]
 
@@ -1395,9 +1438,49 @@ class ClassFeature(ELF):
                     )
             return None, s
 
+        def check_body_expr(
+            node: tuple,
+            env: dict,
+            s: Substitution,
+            func_env: dict,
+            class_env: dict,
+            add_error: Callable[[str], None],
+            infer_expr: Callable[..., tuple],
+        ) -> tuple[Any, Substitution]:
+            _, inner_expr = node
+            return infer_expr(inner_expr, env, s, func_env, class_env,
+                              add_error)
+
+        def check_body_field_assign(
+            node: tuple,
+            env: dict,
+            s: Substitution,
+            func_env: dict,
+            class_env: dict,
+            add_error: Callable[[str], None],
+            infer_expr: Callable[..., tuple],
+        ) -> tuple[Any, Substitution]:
+            _, obj_expr, field_name, expr = node
+            obj_type, s = infer_expr(obj_expr, env, s, func_env, class_env,
+                                     add_error)
+            type_info = None
+            if isinstance(obj_type, TInstance):
+                info = class_env.get(obj_type.class_name)
+                if info:
+                    all_fields = dict(
+                        info.get("fields", []))
+                    if all_fields.get(field_name) == "list":
+                        from physika.utils.types import TList
+                        type_info = TList(())
+            _, s = infer_expr(expr, env, s, func_env, class_env, add_error,
+                              type_info=type_info)
+            return None, s
+
         return {
             "field_access": check_field_access,
             "method_call": check_method_call,
+            "body_expr": check_body_expr,
+            "body_field_assign": check_body_field_assign,
         }
 
     def forward_rules(self) -> dict:

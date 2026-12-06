@@ -210,6 +210,28 @@ def ast_uses_sympy(node: ASTNode) -> bool:
     return False
 
 
+HARDWARE_CALLS = ("Pin", "I2C", "sleep", "sleep_ms")
+
+
+def ast_uses_hardware(node: Any) -> bool:
+    """Check whether an AST subtree references ESP32 hardware primitives."""
+    if isinstance(node, dict):
+        return any(ast_uses_hardware(v) for v in node.values())
+    if not isinstance(node, (tuple, list)):
+        return False
+    if isinstance(node, tuple) and len(node) >= 2:
+        if node[0] in ("call", "call_index") and node[1] in HARDWARE_CALLS:
+            return True
+        if node[0] == "struct_type" and node[1] in ("Pin", "I2C"):
+            return True
+        return any(
+            ast_uses_hardware(child) for child in node[1:]
+            if isinstance(child, (tuple, list, dict)))
+    if isinstance(node, list):
+        return any(ast_uses_hardware(item) for item in node)
+    return False
+
+
 def collect_grad_targets(node: ASTNode, targets: set[str]) -> None:
     """
     Collect variable names used as differentiation targets in ``grad()`` calls.
@@ -614,6 +636,20 @@ def ast_to_torch_expr(node: ASTNode,
         right = ast_to_torch_expr(node[2], indent, current_loop_var)
         return f"({left} ** {right})"
 
+    elif op == "bitand":
+        left = ast_to_torch_expr(node[1], indent, current_loop_var)
+        right = ast_to_torch_expr(node[2], indent, current_loop_var)
+        return f"(int({left}) & int({right}))"
+
+    elif op == "rshift":
+        left = ast_to_torch_expr(node[1], indent, current_loop_var)
+        right = ast_to_torch_expr(node[2], indent, current_loop_var)
+        return f"(int({left}) >> int({right}))"
+
+    elif op == "kwarg":
+        val = ast_to_torch_expr(node[2], indent, current_loop_var)
+        return f"{node[1]}={val}"
+
     elif op == "neg":
         val = ast_to_torch_expr(node[1], indent, current_loop_var)
         return f"(-{val})"
@@ -849,6 +885,19 @@ def ast_to_torch_expr(node: ASTNode,
             # equation or system of equations, or the roots of function
             return f"sp.solve({', '.join(arg_strs)})"
 
+        elif func_name == "int":
+            return f"int({arg})"
+
+        elif func_name == "bytes":
+            if (args and isinstance(args[0], tuple)
+                    and args[0][0] == "array"):
+                elems = [
+                    f"int({ast_to_torch_expr(e, indent, current_loop_var)})"
+                    for e in args[0][1]
+                ]
+                return f"bytes([{', '.join(elems)}])"
+            return f"bytes([int(_b) for _b in {arg}])"
+
         else:
             op = f"call:{func_name}"
             call_fallback = f"{func_name}({', '.join(arg_strs)})"
@@ -1046,6 +1095,16 @@ def emit_func_loop_body(
             end_code = ast_to_torch_expr(end_expr, current_loop_var=active)
             lines.append(
                 f"{prefix}for {inner_var} in range(int({start_code}), int({end_code})):"  # noqa: E501
+            )
+            emit_func_loop_body(inner_body, indent_level + 1, lines,
+                                active | {inner_var})
+        elif tag == "loop_for_range_step":
+            _, inner_var, start_expr, end_expr, step_expr, inner_body = loop_stmt  # noqa: E501
+            start_code = ast_to_torch_expr(start_expr, current_loop_var=active)
+            end_code = ast_to_torch_expr(end_expr, current_loop_var=active)
+            step_code = ast_to_torch_expr(step_expr, current_loop_var=active)
+            lines.append(
+                f"{prefix}for {inner_var} in range(int({start_code}), int({end_code}), int({step_code})):"  # noqa: E501
             )
             emit_func_loop_body(inner_body, indent_level + 1, lines,
                                 active | {inner_var})
@@ -1417,6 +1476,15 @@ def emit_body_stmts(
                 f"{prefix}for {loop_var} in range(int({start_code}), int({end_code})):"  # noqa: E501
             )
             emit_func_loop_body(loop_body, indent_level + 1, lines, loop_var)
+        elif stmt_op == "body_for_range_step":
+            _, loop_var, start_expr, end_expr, step_expr, loop_body = stmt
+            start_code = ast_to_torch_expr(start_expr)
+            end_code = ast_to_torch_expr(end_expr)
+            step_code = ast_to_torch_expr(step_expr)
+            lines.append(
+                f"{prefix}for {loop_var} in range(int({start_code}), int({end_code}), int({step_code})):"  # noqa: E501
+            )
+            emit_func_loop_body(loop_body, indent_level + 1, lines, loop_var)
         elif stmt_op == "body_zeros_decl":
             # Type annotation for an accumulation target.
             # The paired body_for_accum emits the `torch.stack` expression that
@@ -1784,6 +1852,20 @@ def emit_for_stmts(
             inner_loop_var = outer_vars | {inner_var}
             result.extend(
                 emit_for_stmts(inner_body, indent + 4, inner_loop_var))
+        elif body_op == "for_loop_range_step":
+            inner_var = s[1]
+            start_code = ast_to_torch_expr(s[2], current_loop_var=loop_var)
+            end_code = ast_to_torch_expr(s[3], current_loop_var=loop_var)
+            step_code = ast_to_torch_expr(s[4], current_loop_var=loop_var)
+            inner_body = s[5]
+            result.append(
+                f"{prefix}for {inner_var} in range(int({start_code}), int({end_code}), int({step_code})):"  # noqa: E501
+            )
+            outer_vars = loop_var if isinstance(
+                loop_var, set) else ({loop_var} if loop_var else set())
+            inner_loop_var = outer_vars | {inner_var}
+            result.extend(
+                emit_for_stmts(inner_body, indent + 4, inner_loop_var))
         elif body_op == "for_loop":
             inner_var = s[1]
             inner_body = s[2]
@@ -1815,8 +1897,9 @@ def emit_for_stmts(
             elf_line = REGISTRY.dispatch_forward(
                 body_op,
                 s,
-                to_expr=lambda n: ast_to_torch_expr(n,
-                                                    current_loop_var=loop_var),
+                to_expr=lambda n, current_loop_var=loop_var: ast_to_torch_expr(
+                    n, current_loop_var=current_loop_var),
+                current_loop_var=loop_var,
                 indent=indent,
             )
             if elf_line is not None:
@@ -1940,9 +2023,8 @@ def generate_statement(stmt: ASTNode,
         expr_code = (resolved_expr_code if resolved_expr_code is not None else
                      ast_to_torch_expr(expr))
         # Don't wrap side-effect-only calls in print
-        if isinstance(expr,
-                      tuple) and expr[0] == "call" and expr[1] in ("simulate",
-                                                                   "animate"):
+        if isinstance(expr, tuple) and expr[0] == "call" and expr[1] in (
+                "simulate", "animate", "sleep", "sleep_ms"):
             return expr_code
         if unit_env or func_sigs:
             try:
@@ -2013,6 +2095,18 @@ def generate_statement(stmt: ASTNode,
         body_statements = stmt[4]
         lines = [
             f"for {loop_var} in range(int({start_code}), int({end_code})):"
+        ]
+        lines += emit_for_stmts(body_statements, 4, loop_var)
+        return "\n".join(lines)
+
+    elif op == "for_loop_range_step":
+        loop_var = stmt[1]
+        start_code = ast_to_torch_expr(stmt[2])
+        end_code = ast_to_torch_expr(stmt[3])
+        step_code = ast_to_torch_expr(stmt[4])
+        body_statements = stmt[5]
+        lines = [
+            f"for {loop_var} in range(int({start_code}), int({end_code}), int({step_code})):"  # noqa: E501
         ]
         lines += emit_for_stmts(body_statements, 4, loop_var)
         return "\n".join(lines)

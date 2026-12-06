@@ -7,7 +7,7 @@ from physika.parser import parser, symbol_table
 from physika.codegen import from_ast_to_torch
 from physika.type_checker import TypeChecker
 from physika.utils.print_utils import print_type_check_results
-from physika.utils.ast_utils import build_unified_ast
+from physika.utils.ast_utils import ast_uses_hardware, build_unified_ast
 from physika.utils.import_manager import resolve_imports
 
 from physika.core.elab.elab import Elab
@@ -97,7 +97,14 @@ def main():
         func_sigs=func_sigs,
         solve_bindings=solved_bindings,
     )
-    exec(generated_code, vars(physika.runtime))
+    try:
+        exec(generated_code, vars(physika.runtime))
+    except KeyboardInterrupt:
+        if ast_uses_hardware(unified_ast):
+            from physika.hardware.esp import stop_servos
+            print("\nStopping servos...")
+            stop_servos()
+        raise
 
 
 if __name__ == "__main__":

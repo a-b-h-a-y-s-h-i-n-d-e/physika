@@ -4,7 +4,8 @@ from physika.utils.lexer_utils import mangle_identifier
 
 tokens = ("ID", "NUMBER", "COMPLEX", "TYPE", "STRING", "PLUS", "MINUS",
           "TIMES", "DIVIDE", "INTDIV", "MATMUL", "POWER", "EQUALS", "EQEQ",
-          "NEQ", "LT", "GT", "LEQ", "GEQ", "PLUSEQ", "COLON", "COMMA", "ARROW",
+          "NEQ", "LT", "GT", "LEQ", "GEQ", "PLUSEQ", "AMPERSAND", "RSHIFT",
+          "COLON", "COMMA", "ARROW",
           "LARROW", "LPAREN", "RPAREN", "LBRACKET", "RBRACKET", "NEWLINE",
           "INDENT", "DEDENT", "DEF", "RETURN", "FOR", "IF", "ELSE", "CLASS",
           "LAMBDA", "TANGENT", "IMAGINARY", "SYMBOL", "FUNCTION", "EQUATION",
@@ -56,6 +57,8 @@ t_DIVIDE = r"/"
 t_MATMUL = r"@"
 # Comparison operators:
 # (longer patterns first so PLY matches them before single-char tokens)
+t_RSHIFT = r">>"  # must come before t_GT so >> matches before >
+t_AMPERSAND = r"&"
 t_EQEQ = r"=="
 t_NEQ = r"!="
 t_LEQ = r"<="
@@ -125,8 +128,10 @@ def t_COMPLEX(t):
 
 
 def t_NUMBER(t):
-    r"\d+(\.\d+)?([eE][+-]?\d+)?"
-    if '.' in t.value or 'e' in t.value or 'E' in t.value:
+    r"0[xX][0-9a-fA-F]+|\d+(\.\d+)?([eE][+-]?\d+)?"
+    if t.value.startswith(("0x", "0X")):
+        t.value = int(t.value, 16)
+    elif '.' in t.value or 'e' in t.value or 'E' in t.value:
         t.value = float(t.value)
     else:
         t.value = int(t.value)

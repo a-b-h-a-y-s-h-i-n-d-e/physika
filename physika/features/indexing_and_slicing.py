@@ -494,12 +494,15 @@ class IndexingandSlicing(ELF):
             """
             # example node: ("index", "A", ("num", 0.0))
             arr_name = node[1]
-            if arr_name not in env:
+            if isinstance(arr_name, tuple):
+                arr_t, s = infer_expr(arr_name, env, s, func_env, class_env,
+                                      add_error)
+                if arr_t is None:
+                    return None, s
+            elif arr_name not in env:
                 return None, s
-
-            # Apply pending substitutions to get latest resolved type
-            # of arr_name
-            arr_t = s.apply(env[arr_name])
+            else:
+                arr_t = s.apply(env[arr_name])
             shape = get_tensor_shape(arr_t)
 
             # Indexing for ``list`` dtype
@@ -1161,6 +1164,8 @@ class IndexingandSlicing(ELF):
             'x[int(1)]'
             """
             var_name = node[1]
+            if isinstance(var_name, tuple):
+                var_name = to_expr(var_name)
             idx = to_expr(node[2])
             return f"{var_name}[int({idx})]"
 

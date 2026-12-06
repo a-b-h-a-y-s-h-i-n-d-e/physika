@@ -498,7 +498,9 @@ def stmt_for(stmt: Any, ctx: StmtContext) -> None:
     """
     loop_var = stmt[1]
     ctx.env[loop_var] = T_NAT
-    if "range" in stmt[0]:
+    if "_step" in stmt[0]:
+        body = stmt[5]
+    elif "range" in stmt[0]:
         body = stmt[4]
     else:
         body = stmt[2]
@@ -789,8 +791,12 @@ STMT_DISPATCH: dict = {
     "if_else": stmt_if,
     "body_for": stmt_for,
     "body_for_range": stmt_for,
+    "body_for_range_step": stmt_for,
     "for_loop": stmt_for,
     "for_loop_range": stmt_for,
+    "for_loop_range_step": stmt_for,
+    "loop_for_range": stmt_for,
+    "loop_for_range_step": stmt_for,
     "body_for_accum": stmt_body_for_accum,
     "for_assign": stmt_for_assign,
     "loop_assign": stmt_for_assign,

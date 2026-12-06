@@ -16,6 +16,8 @@ print_separator: bool = False
 
 # PARSER
 precedence = (
+    ("left", "AMPERSAND"),
+    ("left", "RSHIFT"),
     ("left", "PLUS", "MINUS"),
     ("left", "TIMES", "DIVIDE", "MOD"),
     ("left", "MATMUL"),
@@ -590,6 +592,15 @@ def p_func_body_stmt_for_range(p):
         p[0] = ("body_for_range", p[2], p[6], p[8], p[13])
 
 
+def p_func_body_stmt_for_range_step(p):
+    """func_body_stmt : FOR ID COLON TYPE LPAREN func_expr COMMA func_expr COMMA func_expr RPAREN NEWLINE INDENT func_loop_body DEDENT
+                      | FOR ID COLON TYPE LPAREN func_expr COMMA func_expr COMMA func_expr RPAREN COLON NEWLINE INDENT func_loop_body DEDENT"""  # noqa: E501
+    # Explicit 3-arg range for loop in a function body:
+    # for i: ℕ(start, end, step)
+    body = p[14] if len(p) == 16 else p[15]
+    p[0] = ("body_for_range_step", p[2], p[6], p[8], p[10], body)
+
+
 def p_func_body_stmt_for(p):
     """func_body_stmt : FOR ID COLON NEWLINE INDENT func_loop_body DEDENT"""
     # for k:
@@ -829,6 +840,13 @@ def p_func_loop_stmt_for_range(p):
         p[0] = ("loop_for_range", p[2], p[6], p[8], p[13])
 
 
+def p_func_loop_stmt_for_range_step(p):
+    """func_loop_stmt : FOR ID COLON TYPE LPAREN func_expr COMMA func_expr COMMA func_expr RPAREN NEWLINE INDENT func_loop_body DEDENT
+                      | FOR ID COLON TYPE LPAREN func_expr COMMA func_expr COMMA func_expr RPAREN COLON NEWLINE INDENT func_loop_body DEDENT"""  # noqa: E501
+    body = p[14] if len(p) == 16 else p[15]
+    p[0] = ("loop_for_range_step", p[2], p[6], p[8], p[10], body)
+
+
 def p_func_loop_stmt_empty(p):
     """func_loop_stmt : NEWLINE"""
     p[0] = None
@@ -999,6 +1017,13 @@ def p_statement_for_range(p):
         p[0] = ("for_loop_range", p[2], p[6], p[8], p[12], p.lineno(1))
     else:  # ℕ(start, end):
         p[0] = ("for_loop_range", p[2], p[6], p[8], p[13], p.lineno(1))
+
+
+def p_statement_for_range_step(p):
+    """statement : FOR ID COLON TYPE LPAREN func_expr COMMA func_expr COMMA func_expr RPAREN NEWLINE INDENT for_body DEDENT
+                 | FOR ID COLON TYPE LPAREN func_expr COMMA func_expr COMMA func_expr RPAREN COLON NEWLINE INDENT for_body DEDENT"""  # noqa: E501
+    body = p[14] if len(p) == 16 else p[15]
+    p[0] = ("for_loop_range_step", p[2], p[6], p[8], p[10], body, p.lineno(1))
 
 
 def p_statement_for(p):
@@ -1202,6 +1227,13 @@ def p_func_expr_term(p):
     p[0] = p[1]
 
 
+def p_func_expr_bitwise(p):
+    """func_expr : func_expr AMPERSAND func_expr
+                 | func_expr RSHIFT func_expr"""
+    op = "bitand" if p[2] == "&" else "rshift"
+    p[0] = (op, p[1], p[3])
+
+
 def p_func_term_times(p):
     """func_term : func_term TIMES func_power
                  | func_term DIVIDE func_power
@@ -1350,13 +1382,23 @@ def p_func_args_empty(p):
     p[0] = []
 
 
+def p_func_arg_pos(p):
+    """func_arg : func_expr"""
+    p[0] = p[1]
+
+
+def p_func_arg_kw(p):
+    """func_arg : ID EQUALS func_expr"""
+    p[0] = ("kwarg", p[1], p[3])
+
+
 def p_func_args_single(p):
-    """func_args : func_expr"""
+    """func_args : func_arg"""
     p[0] = [p[1]]
 
 
 def p_func_args_multi(p):
-    """func_args : func_expr COMMA func_args"""
+    """func_args : func_arg COMMA func_args"""
     p[0] = [p[1]] + p[3]
 
 
@@ -1369,6 +1411,13 @@ def p_expr_plus(p):
 def p_expr_minus(p):
     """expr : expr MINUS term"""
     p[0] = ("sub", p[1], p[3])
+
+
+def p_expr_bitwise(p):
+    """expr : expr AMPERSAND expr
+            | expr RSHIFT expr"""
+    op = "bitand" if p[2] == "&" else "rshift"
+    p[0] = (op, p[1], p[3])
 
 
 def p_expr_term(p):
@@ -1541,13 +1590,23 @@ def p_args_empty(p):
     p[0] = []
 
 
+def p_arg_pos(p):
+    """arg : expr"""
+    p[0] = p[1]
+
+
+def p_arg_kw(p):
+    """arg : ID EQUALS expr"""
+    p[0] = ("kwarg", p[1], p[3])
+
+
 def p_args_single(p):
-    """args : expr"""
+    """args : arg"""
     p[0] = [p[1]]
 
 
 def p_args_multi(p):
-    """args : expr COMMA args"""
+    """args : arg COMMA args"""
     p[0] = [p[1]] + p[3]
 
 

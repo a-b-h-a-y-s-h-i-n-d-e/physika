@@ -5,7 +5,7 @@ from physika.core.expr import FVarId
 from physika.utils.ast_utils import (ast_uses_solve, ast_uses_func,
                                      collect_grad_targets, generate_function,
                                      generate_statement, ast_uses_sympy,
-                                     ast_to_torch_expr)
+                                     ast_uses_hardware, ast_to_torch_expr)
 from physika.features.classes import generate_class
 from physika.elf import REGISTRY
 from physika.units import update_unit_env
@@ -157,6 +157,7 @@ def from_ast_to_torch(unified_ast: Dict[str, Any],
     needs_animate = any(
         ast_uses_func(stmt, "animate") for stmt in unified_ast["program"])
     needs_sympy = any(ast_uses_sympy(stmt) for stmt in unified_ast["program"])
+    needs_hardware = ast_uses_hardware(unified_ast)
 
     # Collect variables used as differentiation targets in grad() calls
     grad_target_vars: Set[str] = set()
@@ -215,6 +216,9 @@ def from_ast_to_torch(unified_ast: Dict[str, Any],
         imports.append("from physika.runtime import animate")
     if needs_sympy:
         imports.append("import sympy as sp")
+    if needs_hardware:
+        imports.append(
+            "from physika.hardware.esp import Pin, I2C, sleep, sleep_ms")
     code_lines.append("\n".join(imports))
     code_lines.append("")
 
