@@ -99,12 +99,10 @@ def main():
     )
     try:
         exec(generated_code, vars(physika.runtime))
-    except KeyboardInterrupt:
+    finally:
         if ast_uses_hardware(unified_ast):
             from physika.hardware.esp import stop_servos
-            print("\nStopping servos...")
             stop_servos()
-        raise
 
 
 if __name__ == "__main__":

@@ -204,16 +204,18 @@ def sleep_ms(ms: Any) -> None:
 def stop_servos(port: Optional[str] = None) -> None:
     """Stop PCA9685 servo channels on ESP32 (mirrors ``esp.py``)."""
     target_port = port or os.environ.get("PHYSIKA_ESP_PORT", DEFAULT_PORT)
+    stopped = False
     for session in list(_ACTIVE_SESSIONS):
         try:
             if not session.mock:
                 session.exec_raw(STOP_CODE)
+                stopped = True
         except Exception:
             pass
         finally:
             session.close()
 
-    if os.environ.get("PHYSIKA_ESP_MOCK", "0") == "1":
+    if stopped or os.environ.get("PHYSIKA_ESP_MOCK", "0") == "1":
         return
 
     try:
@@ -233,7 +235,13 @@ def stop_servos(port: Optional[str] = None) -> None:
 
 def _cleanup_sessions() -> None:
     for session in list(_ACTIVE_SESSIONS):
-        session.close()
+        try:
+            if not session.mock:
+                session.exec_raw(STOP_CODE)
+        except Exception:
+            pass
+        finally:
+            session.close()
 
 
 atexit.register(_cleanup_sessions)
