@@ -232,6 +232,49 @@ def stop_servos(port: Optional[str] = None) -> None:
     except Exception:
         pass
 
+import sys
+import select
+import termios
+import tty
+
+_terminal_settings = None
+
+
+def start_keyboard():
+    global _terminal_settings
+
+    fd = sys.stdin.fileno()
+    _terminal_settings = termios.tcgetattr(fd)
+    tty.setcbreak(fd)
+
+
+def read_key() -> str:
+    ch = sys.stdin.read(1)
+
+    if ch == "\x1b":
+        if select.select([sys.stdin], [], [], 0.02)[0]:
+            ch2 = sys.stdin.read(1)
+            if ch2 == "[" and select.select(
+                [sys.stdin], [], [], 0.02
+            )[0]:
+                return "\x1b[" + sys.stdin.read(1)
+
+    return ch
+
+
+def stop_keyboard():
+    global _terminal_settings
+
+    if _terminal_settings is not None:
+        termios.tcsetattr(
+            sys.stdin.fileno(),
+            termios.TCSADRAIN,
+            _terminal_settings
+        )
+        _terminal_settings = None
+
+
+
 
 def _cleanup_sessions() -> None:
     for session in list(_ACTIVE_SESSIONS):

@@ -218,7 +218,7 @@ def from_ast_to_torch(unified_ast: Dict[str, Any],
         imports.append("import sympy as sp")
     if needs_hardware:
         imports.append(
-            "from physika.hardware.esp import Pin, I2C, sleep, sleep_ms")
+            "from physika.hardware.esp import Pin, I2C, sleep, sleep_ms, _terminal_settings, read_key, start_keyboard, stop_keyboard")
     code_lines.append("\n".join(imports))
     code_lines.append("")
 

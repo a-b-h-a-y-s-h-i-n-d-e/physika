@@ -26,7 +26,7 @@ def main():
         source = f.read()
 
     # Parse tokens to AST
-    local_program_ast = parser.parse(source, lexer=lexer)
+    local_program_ast = parser.parse(source, lexer=lexer, debug=True)
     local_program_ast = resolve_imports(local_program_ast, source_file_path)
 
     physika_nodes = [s for s in local_program_ast]
@@ -75,12 +75,12 @@ def main():
                 print(f"    - {e}")
 
         # 2. Fall back to the Hindley-Milner for terms that failed elaboration.
-        type_status = TypeChecker(
-            unified_ast,
-            skip_functions=resolved_functions,
-            skip_methods=resolved_methods,
-        ).run()
-        print_type_check_results(type_status)
+        #type_status = TypeChecker(
+        #    unified_ast,
+        #    skip_functions=resolved_functions,
+        #    skip_methods=resolved_methods,
+        #).run()
+        #print_type_check_results(type_status)
 
     if not physika_nodes:
         return

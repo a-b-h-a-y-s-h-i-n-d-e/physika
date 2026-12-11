@@ -1,0 +1,32 @@
+from arm_class import RobotArm
+
+arm: RobotArm = RobotArm()
+
+
+start_keyboard()
+
+for i: ℕ(1000):
+    key = read_key()
+    if key == "a":
+        arm.base(-5)
+    if key == "d":
+        arm.base(5)
+    if key == "s":
+        arm.shoulder(-5)
+    if key == "w":
+        arm.shoulder(5)
+    if key == "r":
+        arm.elbow(-5)
+    if key == "e":
+        arm.elbow(5)
+    if key == "z":
+        arm.claw(-5)
+    if key == "x":
+        arm.claw(5)
+
+stop_keyboard()
+
+
+
+
+

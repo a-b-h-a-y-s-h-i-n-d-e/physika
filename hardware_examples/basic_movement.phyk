@@ -7,6 +7,8 @@
 #   PHYSIKA_ESP_MOCK=1 physika hardware_examples/robot_arm.phyk
 
 
+
+
 class RobotArm:
     i2c : I2C
     angles : ℝ[4]
@@ -44,11 +46,15 @@ class RobotArm:
         this._rotate(3, degrees)
 
 
+
 arm: RobotArm = RobotArm()
 
-for i: ℕ(3):
+
+for i: ℕ(1):
     arm.base(-40)
     arm.base(40)
+    arm.shoulder(45)
+    arm.shoulder(-45)
     arm.elbow(20)
     arm.elbow(-20)
     arm.claw(60)
